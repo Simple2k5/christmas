@@ -8,7 +8,7 @@
   html,body{margin:0;background:#03050a;color:#b7cde4;font-family:Consolas,Menlo,monospace}
   body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center}
   [hidden]{display:none!important}
-  form{width:min(360px,88vw);padding:24px;background:#0c1624;border:2px solid #f5c96b;text-align:center}
+  form{box-sizing:border-box;width:min(360px,88vw);padding:24px;background:#0c1624;border:2px solid #f5c96b;text-align:center}
   h1{margin:0 0 10px;font-size:18px;color:#ffcf5c}
   input,button{font:inherit;box-sizing:border-box}
   input{width:100%;margin:12px 0;padding:10px;font-size:16px;text-align:center;background:#081220;color:#fff6dc;border:1px solid #4c6d8e}
@@ -16,9 +16,14 @@
   button:disabled{opacity:.5}
   #status{margin:12px 0 0;font-size:13px}
   #stage{position:relative}
-  #hint{position:absolute;left:50%;top:45%;transform:translate(-50%,-50%);width:max-content;max-width:90%;
-    padding:12px 18px;text-align:center;font-weight:bold;line-height:1.6;color:#ffe39a;background:#182332;
-    border:3px solid #f5c96b;box-shadow:0 0 0 3px #24213b;pointer-events:none}
+  #hint{position:absolute;left:50%;top:45%;transform:translate(-50%,-50%);width:86%;
+    image-rendering:pixelated;pointer-events:none}
+  /* Khung viền bậc thang kiểu pixel cho bảng nhập tên và các nút */
+  form,form button,nav button,input{border:0!important;border-radius:0;
+    box-shadow:0 -3px var(--edge),0 3px var(--edge),-3px 0 var(--edge),3px 0 var(--edge)}
+  form{--edge:#f5c96b} nav button{--edge:#f5c96b;margin:3px} form button{--edge:#ffdf7e}
+  input{--edge:#4c6d8e}
+  button:active{transform:translateY(2px)}
   #card{display:block;max-width:100vw;max-height:calc(100vh - 56px);max-height:calc(100dvh - 56px)}
   #snow{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair;image-rendering:pixelated;
     user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
@@ -27,6 +32,7 @@
 </style>
 </head>
 <body>
+<audio id="music" src="nhac.mp3" loop preload="auto"></audio>
 <form id="form">
   <h1>✦ MERRY CHRISTMAS ✦</h1>
   <div>Nhập tên của bạn (hoặc người nhận):</div>
@@ -37,11 +43,12 @@
 <div id="stage" hidden>
   <canvas id="card" width="720" height="900"></canvas>
   <canvas id="snow" width="240" height="300"></canvas>
-  <div id="hint" hidden>Bấm giữ vào màn hình<br>sẽ thấy bất ngờ ✦</div>
+  <canvas id="hint" width="190" height="56" role="img" aria-label="Bấm giữ vào màn hình sẽ thấy bất ngờ" hidden></canvas>
 </div>
 <nav id="bar" hidden>
   <button id="pause">Tạm dừng</button>
   <button id="replay">Xem lại</button>
+  <button id="mute">Tắt nhạc</button>
 </nav>
 <script>
 const $ = id => document.getElementById(id);
@@ -83,6 +90,7 @@ function tick(now) {
 $('form').onsubmit = e => {
   e.preventDefault();
   if ($('open').disabled) return;
+  playMusic();   // phải gọi ngay khi bấm thì điện thoại mới cho phát
   worker.postMessage({type: 'name', name: $('name').value.normalize('NFC').trim()});
   $('form').hidden = true;
   $('stage').hidden = $('bar').hidden = false;
@@ -93,12 +101,19 @@ $('form').onsubmit = e => {
   hintTimer = setTimeout(() => $('hint').hidden = true, 3000);
   if (!started) { started = true; requestAnimationFrame(tick); }
 };
+const music = $('music');
+function playMusic() { music.play().catch(() => {}); }
+$('mute').onclick = () => {
+  music.muted = !music.muted;
+  $('mute').textContent = music.muted ? 'Bật nhạc' : 'Tắt nhạc';
+};
 function toggle() {
   paused = !paused;
+  if (paused) music.pause(); else playMusic();
   $('pause').textContent = paused ? 'Tiếp tục' : 'Tạm dừng';
 }
 $('pause').onclick = toggle;
-$('replay').onclick = () => { elapsed = 0; clearSnow(); if (paused) toggle(); };
+$('replay').onclick = () => { elapsed = 0; clearSnow(); music.currentTime = 0; playMusic(); if (paused) toggle(); };
 
 // ---- Ném cầu tuyết: chạm hoặc nhấn giữ lên thiệp ----
 const snow = $('snow'), fx = snow.getContext('2d');
@@ -236,6 +251,30 @@ function play(now) {
   requestAnimationFrame(play);
 }
 requestAnimationFrame(play);
+
+// Vẽ lời nhắc ở độ phân giải thấp rồi phóng to để ra nét pixel.
+(function drawHint() {
+  const c = $('hint').getContext('2d'), W = 190, H = 56;
+  const rect = (color, x, y, w, h) => { c.fillStyle = color; c.fillRect(x, y, w, h); };
+  c.font = 'bold 13px Consolas, Menlo, monospace';
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.fillStyle = '#fff';
+  c.fillText('Bấm giữ vào màn hình', W / 2, 19);
+  c.fillText('sẽ thấy bất ngờ ✦', W / 2, 38);
+  // Bỏ khử răng cưa: mỗi ô hoặc có chữ, hoặc trống.
+  const text = c.getImageData(0, 0, W, H);
+  c.clearRect(0, 0, W, H);
+  rect('#f5c96b', 2, 0, W - 4, H);
+  rect('#f5c96b', 0, 2, W, H - 4);
+  rect('#24213b', 2, 2, W - 4, H - 4);
+  rect('#182332', 4, 4, W - 8, H - 8);
+  for (let i = 3; i < text.data.length; i += 4) {
+    if (text.data[i] < 110) continue;
+    const n = (i - 3) / 4;
+    rect('#ffe39a', n % W, Math.floor(n / W), 1, 1);
+  }
+})();
 </script>
 </body>
 </html>
