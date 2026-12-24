@@ -15,7 +15,10 @@
   form button{width:100%;padding:12px;font-weight:bold;background:#f4a43b;color:#3a1a0e;border:0;cursor:pointer}
   button:disabled{opacity:.5}
   #status{margin:12px 0 0;font-size:13px}
-  canvas{display:block;max-width:100vw;max-height:calc(100vh - 56px);max-height:calc(100dvh - 56px);touch-action:manipulation}
+  #stage{position:relative}
+  #card{display:block;max-width:100vw;max-height:calc(100vh - 56px);max-height:calc(100dvh - 56px)}
+  #snow{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair;
+    user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
   nav{display:flex;gap:8px;padding:8px}
   nav button{padding:8px 14px;background:#182332;color:#ffe39a;border:1px solid #f5c96b}
 </style>
@@ -28,11 +31,13 @@
   <button id="open" disabled>Mở thiệp</button>
   <p id="status">Đang tải, lần đầu có thể hơi lâu…</p>
 </form>
-<canvas id="card" width="720" height="900" hidden></canvas>
+<div id="stage" hidden>
+  <canvas id="card" width="720" height="900"></canvas>
+  <canvas id="snow" width="720" height="900"></canvas>
+</div>
 <nav id="bar" hidden>
   <button id="pause">Tạm dừng</button>
   <button id="replay">Xem lại</button>
-  <button id="share">Chép link gửi</button>
 </nav>
 <script>
 const $ = id => document.getElementById(id);
@@ -44,7 +49,7 @@ $('name').value = (new URLSearchParams(location.search).get('name') || '').slice
 
 function fail(message) {
   $('form').hidden = false;
-  $('card').hidden = $('bar').hidden = true;
+  $('stage').hidden = $('bar').hidden = true;
   $('status').textContent = 'Không chạy được: ' + message;
 }
 worker.onerror = e => fail(e.message || 'không tải được worker.js');
@@ -75,7 +80,7 @@ $('form').onsubmit = e => {
   if ($('open').disabled) return;
   worker.postMessage({type: 'name', name: $('name').value.normalize('NFC').trim()});
   $('form').hidden = true;
-  $('card').hidden = $('bar').hidden = false;
+  $('stage').hidden = $('bar').hidden = false;
   elapsed = 0;
   if (!started) { started = true; requestAnimationFrame(tick); }
 };
@@ -83,18 +88,121 @@ function toggle() {
   paused = !paused;
   $('pause').textContent = paused ? 'Tiếp tục' : 'Tạm dừng';
 }
-$('pause').onclick = $('card').onclick = toggle;
-$('replay').onclick = () => { elapsed = 0; if (paused) toggle(); };
-$('share').onclick = async () => {
-  const url = new URL(location.href);
-  url.searchParams.set('name', $('name').value.normalize('NFC').trim());
-  try {
-    await navigator.clipboard.writeText(url.href);
-    $('share').textContent = 'Đã chép!';
-  } catch {
-    prompt('Sao chép link này:', url.href);
-  }
+$('pause').onclick = toggle;
+$('replay').onclick = () => { elapsed = 0; clearSnow(); if (paused) toggle(); };
+
+// ---- Ném cầu tuyết: chạm hoặc nhấn giữ lên thiệp ----
+const snow = $('snow'), fx = snow.getContext('2d');
+const fingers = new Map();            // ngón tay đang giữ
+let balls = [], bits = [], marks = [];
+const FLIGHT = .38, EVERY = .14;      // thời gian bay và nhịp ném (giây)
+
+function clearSnow() { balls = []; bits = []; marks = []; }
+
+function point(e) {
+  const r = snow.getBoundingClientRect();
+  return {x: (e.clientX - r.left) * 720 / r.width, y: (e.clientY - r.top) * 900 / r.height};
+}
+function launch(p) {
+  const x = p.x + (Math.random() - .5) * 18, y = p.y + (Math.random() - .5) * 18;
+  balls.push({x, y, x0: x + (360 - x) * .35 + (Math.random() - .5) * 120, y0: 940, age: 0});
+}
+snow.onpointerdown = e => {
+  e.preventDefault();
+  snow.setPointerCapture(e.pointerId);
+  const p = point(e);
+  p.wait = EVERY;
+  fingers.set(e.pointerId, p);
+  launch(p);
 };
+snow.onpointermove = e => {
+  const p = fingers.get(e.pointerId);
+  if (p) Object.assign(p, point(e));
+};
+snow.onpointerup = snow.onpointercancel = snow.onlostpointercapture =
+  e => fingers.delete(e.pointerId);
+snow.oncontextmenu = e => e.preventDefault();
+
+// Vùng của cây và nhân vật (toạ độ trên thiệp), chỉ tính khi đã hiện ra.
+const box = (x1, y1, x2, y2) => (x, y) => x >= x1 && x <= x2 && y >= y1 && y <= y2;
+const targets = [
+  [4, (x, y) => y >= 195 && y <= 675 && Math.abs(x - 360) <= (y - 195) * .48 + 14], // tán cây
+  [7, (x, y) => Math.hypot(x - 360, y - 165) <= 46],  // ngôi sao
+  [1, box(335, 675, 385, 772)],                       // thân cây
+  [2, box(262, 790, 422, 866)],                       // hộp quà
+  [12, box(38, 728, 110, 845)],                       // thỏ 1
+  [12.5, box(140, 748, 214, 865)],                    // thỏ 2
+  [13, box(473, 748, 547, 865)],                      // thỏ 3
+  [14, box(566, 712, 695, 862)],                      // ông già Noel
+];
+
+function land(b) {
+  if (targets.some(([born, inside]) => elapsed >= born && inside(b.x, b.y))) {
+    // Trúng: cầu tuyết vỡ tung.
+    for (let i = 0; i < 22; i++) {
+      const a = Math.random() * Math.PI * 2, v = 60 + Math.random() * 230;
+      bits.push({x: b.x, y: b.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 70,
+                 r: 1.5 + Math.random() * 4, age: 0, life: .45 + Math.random() * .4});
+    }
+    const lumps = Array.from({length: 9}, () =>
+      [(Math.random() - .5) * 30, (Math.random() - .5) * 26, 4 + Math.random() * 8]);
+    marks.push({x: b.x, y: b.y, lumps, age: 0});
+  } else {
+    // Trượt: chỉ để lại chút bụi tuyết.
+    for (let i = 0; i < 6; i++)
+      bits.push({x: b.x, y: b.y, vx: (Math.random() - .5) * 60, vy: Math.random() * 40,
+                 r: 1 + Math.random() * 2, age: 0, life: .35});
+  }
+}
+function circle(x, y, r) { fx.beginPath(); fx.arc(x, y, r, 0, Math.PI * 2); fx.fill(); }
+
+let before = 0;
+function play(now) {
+  const dt = before ? Math.min(.05, (now - before) / 1000) : 0;
+  before = now;
+  for (const p of fingers.values()) {
+    p.wait -= dt;
+    if (p.wait <= 0) { launch(p); p.wait = EVERY; }
+  }
+  fx.clearRect(0, 0, 720, 900);
+
+  // Vệt tuyết dính lại rồi tan dần.
+  marks = marks.filter(m => (m.age += dt) < 1.4);
+  for (const m of marks) {
+    fx.globalAlpha = .85 * Math.min(1, (1.4 - m.age) / .8);
+    fx.fillStyle = '#eef7ff';
+    for (const [dx, dy, r] of m.lumps) circle(m.x + dx, m.y + dy + m.age * 8, r);
+    if (m.age < .25) {
+      fx.globalAlpha = 1 - m.age / .25;
+      fx.strokeStyle = '#fff'; fx.lineWidth = 4;
+      fx.beginPath(); fx.arc(m.x, m.y, 16 + m.age * 170, 0, Math.PI * 2); fx.stroke();
+    }
+  }
+  // Cầu tuyết bay vào màn hình: to ở gần, nhỏ dần khi tới đích.
+  balls = balls.filter(b => {
+    b.age += dt;
+    const u = b.age / FLIGHT;
+    if (u >= 1) { land(b); return false; }
+    const x = b.x0 + (b.x - b.x0) * u;
+    const y = b.y0 + (b.y - b.y0) * u - Math.sin(u * Math.PI) * 70;
+    const r = 32 - 21 * u;
+    const g = fx.createRadialGradient(x - r * .35, y - r * .35, r * .1, x, y, r);
+    g.addColorStop(0, '#fff'); g.addColorStop(1, '#a9c6e8');
+    fx.globalAlpha = 1; fx.fillStyle = g; circle(x, y, r);
+    return true;
+  });
+  // Mảnh tuyết văng ra.
+  bits = bits.filter(p => (p.age += dt) < p.life);
+  fx.fillStyle = '#f4faff';
+  for (const p of bits) {
+    p.vy += 520 * dt; p.x += p.vx * dt; p.y += p.vy * dt;
+    fx.globalAlpha = 1 - p.age / p.life;
+    circle(p.x, p.y, p.r);
+  }
+  fx.globalAlpha = 1;
+  requestAnimationFrame(play);
+}
+requestAnimationFrame(play);
 </script>
 </body>
 </html>
