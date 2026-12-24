@@ -14,12 +14,23 @@ const ready = (async () => {
   await py.loadPackage(['numpy', 'Pillow']);
   py.FS.writeFile('Christmas.py', await get('Christmas.py'));
   py.FS.writeFile('DejaVuSansMono.ttf', await get('DejaVuSansMono.ttf'));
+  py.FS.writeFile('LiberationMono-Regular.ttf', await get('LiberationMono-Regular.ttf'));
   py.runPython(`
 import sys, types
 sys.path.insert(0, '.')
 # Trình duyệt không có cửa sổ tkinter; trang web lo phần giao diện.
 sys.modules['tkinter'] = types.ModuleType('tkinter')
 import Christmas as xmas
+from PIL import ImageFont
+
+# DejaVu Sans Mono thiếu nhiều chữ tiếng Việt (ấ, ầ, ế, ộ...), nên riêng
+# tiêu đề (cỡ 34 và 28) dùng Liberation Mono.
+base_font = xmas.font
+def title_font(size):
+    if size in (34, 28):
+        return ImageFont.truetype('LiberationMono-Regular.ttf', size)
+    return base_font(size)
+xmas.font = title_font
 
 card = None
 
