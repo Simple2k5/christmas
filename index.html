@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Merry Christmas</title>
+<style>
+  html,body{margin:0;background:#03050a;color:#b7cde4;font-family:Consolas,Menlo,monospace}
+  body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center}
+  [hidden]{display:none!important}
+  form{width:min(360px,88vw);padding:24px;background:#0c1624;border:2px solid #f5c96b;text-align:center}
+  h1{margin:0 0 10px;font-size:18px;color:#ffcf5c}
+  input,button{font:inherit;box-sizing:border-box}
+  input{width:100%;margin:12px 0;padding:10px;font-size:16px;text-align:center;background:#081220;color:#fff6dc;border:1px solid #4c6d8e}
+  form button{width:100%;padding:12px;font-weight:bold;background:#f4a43b;color:#3a1a0e;border:0;cursor:pointer}
+  button:disabled{opacity:.5}
+  #status{margin:12px 0 0;font-size:13px}
+  canvas{display:block;max-width:100vw;max-height:calc(100vh - 56px);max-height:calc(100dvh - 56px);touch-action:manipulation}
+  nav{display:flex;gap:8px;padding:8px}
+  nav button{padding:8px 14px;background:#182332;color:#ffe39a;border:1px solid #f5c96b}
+</style>
+</head>
+<body>
+<form id="form">
+  <h1>✦ MERRY CHRISTMAS ✦</h1>
+  <div>Nhập tên của bạn (hoặc người nhận):</div>
+  <input id="name" maxlength="12" autocomplete="off">
+  <button id="open" disabled>Mở thiệp</button>
+  <p id="status">Đang tải, lần đầu có thể hơi lâu…</p>
+</form>
+<canvas id="card" width="720" height="900" hidden></canvas>
+<nav id="bar" hidden>
+  <button id="pause">Tạm dừng</button>
+  <button id="replay">Xem lại</button>
+  <button id="share">Chép link gửi</button>
+</nav>
+<script>
+const $ = id => document.getElementById(id);
+const ctx = $('card').getContext('2d');
+const worker = new Worker('worker.js');
+let elapsed = 0, last = 0, paused = false, busy = false, started = false;
+
+$('name').value = (new URLSearchParams(location.search).get('name') || '').slice(0, 12);
+
+function fail(message) {
+  $('form').hidden = false;
+  $('card').hidden = $('bar').hidden = true;
+  $('status').textContent = 'Không chạy được: ' + message;
+}
+worker.onerror = e => fail(e.message || 'không tải được worker.js');
+worker.onmessage = ({data}) => {
+  if (data.type === 'ready') {
+    $('open').disabled = false;
+    $('status').textContent = 'Sẵn sàng!';
+  } else if (data.type === 'frame') {
+    busy = false;
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(data.pixels), 720, 900), 0, 0);
+  } else {
+    fail(data.message);
+  }
+};
+
+function tick(now) {
+  if (!paused && last) elapsed += Math.min(.25, (now - last) / 1000);
+  last = now;
+  if (!busy && !paused) {
+    busy = true;
+    worker.postMessage({type: 'frame', t: elapsed});
+  }
+  requestAnimationFrame(tick);
+}
+
+$('form').onsubmit = e => {
+  e.preventDefault();
+  if ($('open').disabled) return;
+  worker.postMessage({type: 'name', name: $('name').value.normalize('NFC').trim()});
+  $('form').hidden = true;
+  $('card').hidden = $('bar').hidden = false;
+  elapsed = 0;
+  if (!started) { started = true; requestAnimationFrame(tick); }
+};
+function toggle() {
+  paused = !paused;
+  $('pause').textContent = paused ? 'Tiếp tục' : 'Tạm dừng';
+}
+$('pause').onclick = $('card').onclick = toggle;
+$('replay').onclick = () => { elapsed = 0; if (paused) toggle(); };
+$('share').onclick = async () => {
+  const url = new URL(location.href);
+  url.searchParams.set('name', $('name').value.normalize('NFC').trim());
+  try {
+    await navigator.clipboard.writeText(url.href);
+    $('share').textContent = 'Đã chép!';
+  } catch {
+    prompt('Sao chép link này:', url.href);
+  }
+};
+</script>
+</body>
+</html>
