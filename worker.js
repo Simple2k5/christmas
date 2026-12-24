@@ -43,7 +43,7 @@ def render(t):
 `);
   setName = py.globals.get('set_name');
   render = py.globals.get('render');
-  postMessage({type: 'ready'});
+  postMessage({type: 'ready', version: 2});
 })();
 
 ready.catch(e => postMessage({type: 'error', message: e.message}));
